@@ -22,7 +22,12 @@ import org.fossify.commons.extensions.getFilenameFromPath
 import org.fossify.commons.extensions.getMimeType
 import org.fossify.commons.extensions.getParentPath
 import org.fossify.commons.extensions.getSAFDocumentId
+import org.fossify.commons.extensions.hasPermission
+import org.fossify.commons.extensions.hasProperStoredFirstParentUri
 import org.fossify.commons.extensions.internalStoragePath
+import org.fossify.commons.extensions.otgPath
+import org.fossify.commons.extensions.sdCardPath
+import org.fossify.commons.helpers.PERMISSION_WRITE_STORAGE
 import org.fossify.commons.extensions.isAudioFast
 import org.fossify.commons.helpers.isQPlus
 import org.fossify.commons.helpers.isRPlus
@@ -31,6 +36,8 @@ import org.fossify.voicerecorder.helpers.Config
 import org.fossify.voicerecorder.helpers.DEFAULT_RECORDINGS_FOLDER
 import org.fossify.voicerecorder.helpers.IS_RECORDING
 import org.fossify.voicerecorder.helpers.MyWidgetRecordDisplayProvider
+import org.fossify.voicerecorder.helpers.PersistedGrant
+import org.fossify.voicerecorder.helpers.StoragePermissionHelper
 import org.fossify.voicerecorder.helpers.TOGGLE_WIDGET_UI
 import org.fossify.voicerecorder.models.Recording
 import java.io.File
@@ -258,4 +265,29 @@ fun Context.getFormattedFilename(): String {
         .replace("%h", hour, false)
         .replace("%m", minute, false)
         .replace("%s", second, false)
+}
+
+fun Context.getKnownStorageRoots(): List<String> {
+    return listOf(internalStoragePath, sdCardPath, otgPath).filter { it.isNotEmpty() }
+}
+
+fun Context.hasPersistedRecordingFolderGrant(path: String = config.saveRecordingsFolder): Boolean {
+    if (!isRPlus()) {
+        return hasPermission(PERMISSION_WRITE_STORAGE)
+    }
+    if (StoragePermissionHelper.isRestrictedSafRootPath(path, getKnownStorageRoots())) {
+        return false
+    }
+    if (!hasProperStoredFirstParentUri(path)) {
+        return false
+    }
+    val expectedUri = createFirstParentTreeUri(path).toString()
+    val grants = contentResolver.persistedUriPermissions.map {
+        PersistedGrant(
+            uri = it.uri.toString(),
+            isReadPermission = it.isReadPermission,
+            isWritePermission = it.isWritePermission
+        )
+    }
+    return StoragePermissionHelper.hasPersistedReadWritePermission(expectedUri, grants)
 }

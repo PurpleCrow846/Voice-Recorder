@@ -6,12 +6,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.IBinder
 import android.provider.DocumentsContract
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.fossify.commons.extensions.createDocumentUriUsingFirstParentTreeUri
 import org.fossify.commons.extensions.createSAFFileSdk30
@@ -54,6 +58,7 @@ class RecorderService : Service() {
         var isRunning = false
 
         private const val AMPLITUDE_UPDATE_MS = 75L
+        private const val ACTION_QUICKBOOT_POWEROFF = "android.intent.action.QUICKBOOT_POWEROFF"
     }
 
 
@@ -65,6 +70,18 @@ class RecorderService : Service() {
     private var durationTimer = Timer()
     private var amplitudeTimer = Timer()
     private var recorder: Recorder? = null
+    private var isShutdownReceiverRegistered = false
+
+    private val shutdownReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SHUTDOWN ||
+                intent?.action == ACTION_QUICKBOOT_POWEROFF
+            ) {
+                stopRecording()
+                stopSelf()
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -136,6 +153,7 @@ class RecorderService : Service() {
 
             recorder?.prepare()
             recorder?.start()
+            registerShutdownReceiver()
             duration = 0
             status = RECORDING_RUNNING
             broadcastRecorderInfo()
@@ -147,14 +165,84 @@ class RecorderService : Service() {
             startAmplitudeUpdates()
         } catch (e: Exception) {
             showErrorToast(e)
-            stopRecording()
+            handleStartFailure()
         }
     }
 
-    private fun stopRecording() {
+    private fun handleStartFailure() {
+        unregisterShutdownReceiver()
         durationTimer.cancel()
         amplitudeTimer.cancel()
         status = RECORDING_STOPPED
+        isRunning = false
+
+        try {
+            recorder?.release()
+        } catch (_: Exception) {
+        }
+        recorder = null
+
+        deletePartialRecordingFile()
+        resultUri = null
+        recordingPath = ""
+
+        updateWidgets(false)
+        broadcastStatus()
+        EventBus.getDefault().post(Events.RecordingCompleted())
+        stopSelf()
+    }
+
+    private fun deletePartialRecordingFile() {
+        try {
+            if (isRPlus()) {
+                val uri = resultUri ?: if (recordingPath.isNotEmpty()) {
+                    createDocumentUriUsingFirstParentTreeUri(recordingPath)
+                } else {
+                    null
+                }
+                if (uri != null) {
+                    DocumentsContract.deleteDocument(contentResolver, uri)
+                }
+            } else if (recordingPath.isNotEmpty() && isPathOnSD(recordingPath)) {
+                resultUri?.let { DocumentsContract.deleteDocument(contentResolver, it) }
+            } else if (recordingPath.isNotEmpty()) {
+                File(recordingPath).delete()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun registerShutdownReceiver() {
+        if (isShutdownReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SHUTDOWN)
+            addAction(ACTION_QUICKBOOT_POWEROFF)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            shutdownReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        isShutdownReceiverRegistered = true
+    }
+
+    private fun unregisterShutdownReceiver() {
+        if (!isShutdownReceiverRegistered) return
+        try {
+            unregisterReceiver(shutdownReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        isShutdownReceiverRegistered = false
+    }
+
+    private fun stopRecording() {
+        unregisterShutdownReceiver()
+        durationTimer.cancel()
+        amplitudeTimer.cancel()
+        val wasActive = status != RECORDING_STOPPED || isRunning
+        status = RECORDING_STOPPED
+        isRunning = false
 
         recorder?.apply {
             try {
@@ -178,12 +266,18 @@ class RecorderService : Service() {
             }
         }
         recorder = null
+        if (wasActive) {
+            updateWidgets(false)
+            broadcastStatus()
+        }
     }
 
     private fun cancelRecording() {
+        unregisterShutdownReceiver()
         durationTimer.cancel()
         amplitudeTimer.cancel()
         status = RECORDING_STOPPED
+        isRunning = false
 
         recorder?.apply {
             try {

@@ -76,14 +76,6 @@ class MainActivity : SimpleActivity() {
 
         bus = EventBus.getDefault()
         bus!!.register(this)
-        if (config.recordAfterLaunch && !RecorderService.isRunning) {
-            Intent(this@MainActivity, RecorderService::class.java).apply {
-                try {
-                    startService(this)
-                } catch (ignored: Exception) {
-                }
-            }
-        }
     }
 
     override fun onResume() {
@@ -170,6 +162,7 @@ class MainActivity : SimpleActivity() {
             ensureStoragePermission { granted ->
                 if (granted) {
                     setupViewPager()
+                    maybeStartRecordingAfterLaunch()
                 } else {
                     toast(org.fossify.commons.R.string.no_storage_permissions)
                     finish()
@@ -179,9 +172,25 @@ class MainActivity : SimpleActivity() {
             handlePermission(PERMISSION_WRITE_STORAGE) {
                 if (it) {
                     setupViewPager()
+                    maybeStartRecordingAfterLaunch()
                 } else {
                     toast(org.fossify.commons.R.string.no_storage_permissions)
                     finish()
+                }
+            }
+        }
+    }
+
+    private fun maybeStartRecordingAfterLaunch() {
+        if (config.recordAfterLaunch && !RecorderService.isRunning) {
+            handleNotificationPermission { granted ->
+                if (granted && !RecorderService.isRunning) {
+                    Intent(this@MainActivity, RecorderService::class.java).apply {
+                        try {
+                            startService(this)
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
             }
         }

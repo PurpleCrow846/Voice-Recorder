@@ -3,6 +3,7 @@ package org.fossify.voicerecorder.extensions
 import android.app.Activity
 import android.provider.DocumentsContract
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.core.net.toUri
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.FilePickerDialog
@@ -10,14 +11,18 @@ import org.fossify.commons.extensions.createDocumentUriUsingFirstParentTreeUri
 import org.fossify.commons.extensions.createSAFDirectorySdk30
 import org.fossify.commons.extensions.deleteFile
 import org.fossify.commons.extensions.getDoesFilePathExistSdk30
-import org.fossify.commons.extensions.hasProperStoredFirstParentUri
+import org.fossify.commons.extensions.isAccessibleWithSAFSdk30
+import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.toFileDirItem
 import org.fossify.commons.helpers.DAY_SECONDS
 import org.fossify.commons.helpers.MONTH_SECONDS
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isRPlus
 import org.fossify.commons.models.FileDirItem
+import org.fossify.voicerecorder.R
 import org.fossify.voicerecorder.dialogs.StoragePermissionDialog
+import org.fossify.voicerecorder.helpers.FolderPickResult
+import org.fossify.voicerecorder.helpers.StoragePermissionHelper
 import org.fossify.voicerecorder.models.Recording
 import java.io.File
 
@@ -30,10 +35,16 @@ fun Activity.setKeepScreenAwake(keepScreenOn: Boolean) {
 }
 
 fun BaseSimpleActivity.ensureStoragePermission(callback: (result: Boolean) -> Unit) {
-    if (isRPlus() && !hasProperStoredFirstParentUri(config.saveRecordingsFolder)) {
+    if (isRPlus() && !hasPersistedRecordingFolderGrant(config.saveRecordingsFolder)) {
+        val initialPath = StoragePermissionHelper.resolveInitialPickerPath(
+            currentPath = config.saveRecordingsFolder,
+            defaultPath = getDefaultRecordingsFolder(),
+            isRPlus = true,
+            storageRoots = getKnownStorageRoots()
+        )
         StoragePermissionDialog(this) {
-            launchFolderPicker(config.saveRecordingsFolder) { newPath ->
-                if (!newPath.isNullOrEmpty()) {
+            launchFolderPicker(initialPath) { newPath ->
+                if (!newPath.isNullOrEmpty() && hasPersistedRecordingFolderGrant(newPath)) {
                     config.saveRecordingsFolder = newPath
                     callback(true)
                 } else {
@@ -50,13 +61,29 @@ fun BaseSimpleActivity.launchFolderPicker(
     currentPath: String,
     callback: (newPath: String?) -> Unit
 ) {
+    val storageRoots = getKnownStorageRoots()
+    val safeStartPath = StoragePermissionHelper.resolveInitialPickerPath(
+        currentPath = currentPath,
+        defaultPath = getDefaultRecordingsFolder(),
+        isRPlus = isRPlus(),
+        storageRoots = storageRoots
+    )
     FilePickerDialog(
         activity = this,
-        currPath = currentPath,
+        currPath = safeStartPath,
         pickFile = false,
         showFAB = true,
         showRationale = false
     ) { path ->
+        if (isRPlus() &&
+            (StoragePermissionHelper.isRestrictedSafRootPath(path, storageRoots) ||
+                !isAccessibleWithSAFSdk30(path))
+        ) {
+            toast(R.string.cannot_use_restricted_folder, Toast.LENGTH_LONG)
+            callback(null)
+            return@FilePickerDialog
+        }
+
         handleSAFDialog(path) { grantedSAF ->
             if (!grantedSAF) {
                 callback(null)
@@ -69,7 +96,25 @@ fun BaseSimpleActivity.launchFolderPicker(
                     return@handleSAFDialogSdk30
                 }
 
-                callback(path)
+                when (
+                    StoragePermissionHelper.evaluatePickedFolder(
+                        isRPlus = isRPlus(),
+                        path = path,
+                        storageRoots = storageRoots,
+                        isAccessibleWithSaf = !isRPlus() || isAccessibleWithSAFSdk30(path),
+                        hasPersistedGrant = hasPersistedRecordingFolderGrant(path)
+                    )
+                ) {
+                    FolderPickResult.ALLOWED -> callback(path)
+                    FolderPickResult.RESTRICTED_FOLDER -> {
+                        toast(R.string.cannot_use_restricted_folder, Toast.LENGTH_LONG)
+                        callback(null)
+                    }
+                    FolderPickResult.MISSING_PERSISTED_GRANT -> {
+                        toast(R.string.folder_permission_not_granted, Toast.LENGTH_LONG)
+                        callback(null)
+                    }
+                }
             }
         }
     }
