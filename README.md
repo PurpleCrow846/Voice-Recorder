@@ -1,3 +1,5 @@
+> **Fork Notice (December 24, 2026):** This is a modified fork of [FossifyOrg/Voice-Recorder](https://github.com/FossifyOrg/Voice-Recorder) by the Fossify project and its contributors, licensed under the GNU General Public License (GPL). Modifications by PurpleCrow846 (December 24, 2026): fixed the Android 11+ SAF save-folder confirmation loop for restricted folders (`Download`/`Android`), eliminated CPU busy-waiting while MP3 recordings are paused, joined the MP3 encoder thread and flushed trailing bytes on release, fixed stuck recording state when starting fails, finalized active recordings on device shutdown, enforced permission checks before auto-recording on launch and from the widget, and set the debug build launcher label to `Voice Recorder`.
+
 # Fossify Voice Recorder
 
 <img alt="Logo" src="graphics/icon.webp" width="120" />
